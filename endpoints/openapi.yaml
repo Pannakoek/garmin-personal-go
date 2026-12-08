@@ -6,6 +6,9 @@
 # Added by hand (everything else is Garmin's, unchanged):
 #   - an operationId for every operation; they become the Go method names
 #   - the bearerAuth security scheme
+#   - the token endpoint (POST /personalapitoken-service/...), documented on
+#     https://developer.garmin.com/gc-developer-program/personal/personal-api
+#     but missing from the Swagger spec, with the personalApiKey security scheme
 #
 # Garmin's documents and terms apply to this file. Check them before
 # publishing it in a public repository.
@@ -20,6 +23,8 @@ servers:
 security:
 - bearerAuth: []
 tags:
+- name: Authentication
+  x-displayName: Authentication
 - name: Activity
   x-displayName: Activity
 - name: Health
@@ -29,6 +34,26 @@ tags:
 - name: User Profile
   x-displayName: User Profile
 paths:
+  /personalapitoken-service/personal-api/personal-api-key/token:
+    post:
+      operationId: obtainAccessToken
+      tags:
+      - Authentication
+      summary: Exchange a personal API key for an access token
+      description: 'Returns a new access token (a JWT) as plain text. The token is valid for 24 hours,
+        or until the API key expires if that is sooner. There is no refresh token: call this endpoint
+        again for a new one.'
+      security:
+      - personalApiKey: []
+      responses:
+        '200':
+          description: The access token
+          content:
+            text/plain:
+              schema:
+                type: string
+        '401':
+          description: The API key is missing, wrong or expired
   /activity-service/activity/activityTypes/simple:
     get:
       operationId: getActivityTypes
@@ -8649,3 +8674,8 @@ components:
       description: 'Access token from POST /personalapitoken-service/personal-api/personal-api-key/token,
         called with the header ''Authorization: ApiKey <your personal API key>''. A token is valid for
         24 hours.'
+    personalApiKey:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: Send 'ApiKey <your personal API key>'.

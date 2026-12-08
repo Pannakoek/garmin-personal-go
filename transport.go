@@ -6,17 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Pannakoek/garmin-personal-go/endpoints"
 )
 
 // DefaultBaseURL is where every Personal API request goes.
 const DefaultBaseURL = "https://personal.connectapi.garmin.com"
-
-const tokenPath = "/personalapitoken-service/personal-api/personal-api-key/token"
 
 // renewMargin: a token with less time than this left is replaced before use.
 const renewMargin = 5 * time.Minute
@@ -25,8 +24,8 @@ const renewMargin = 5 * time.Minute
 // request it sends. It swaps apiKey for tokens by itself and shares one token
 // between all requests, also when they run in many goroutines at once.
 //
-// New uses it internally. Use it directly to pass to code generated from
-// Garmin's OpenAPI spec, such as the endpoints sub-package.
+// New uses it for the Client. Use it directly only to build your own client
+// from the endpoints package.
 func NewHTTPClient(apiKey string) *http.Client {
 	return &http.Client{
 		Timeout:   30 * time.Second,
@@ -100,32 +99,31 @@ func (t *tokenTransport) token(ctx context.Context, baseURL string, forceNew boo
 	return fresh, nil
 }
 
-// obtainToken swaps the API key for a fresh access token.
-// It sends the request through base directly, so no token is added to it.
+// obtainToken swaps the API key for a fresh access token, through the
+// generated ObtainAccessToken endpoint. Its client sends requests through base
+// directly, so no bearer token is added to them.
 func obtainToken(ctx context.Context, base http.RoundTripper, baseURL, apiKey string) (token, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+tokenPath, nil)
+	sendAPIKey := func(ctx context.Context, req *http.Request) error {
+		req.Header.Set("Authorization", "ApiKey "+apiKey)
+		return nil
+	}
+	api, err := endpoints.NewClientWithResponses(baseURL,
+		endpoints.WithHTTPClient(&http.Client{Transport: base, Timeout: 30 * time.Second}),
+		endpoints.WithRequestEditorFn(sendAPIKey),
+	)
 	if err != nil {
 		return token{}, err
 	}
-	req.Header.Set("Authorization", "ApiKey "+apiKey)
-	req.Header.Set("Accept", "*/*")
 
-	client := &http.Client{Transport: base, Timeout: 30 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := api.ObtainAccessTokenWithResponse(ctx)
 	if err != nil {
 		return token{}, fmt.Errorf("garmin: token request: %w", err)
 	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return token{}, fmt.Errorf("garmin: reading token: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return token{}, &APIError{Method: http.MethodPost, Path: tokenPath, StatusCode: resp.StatusCode, Body: string(body)}
+	if err := checkStatus("obtainAccessToken", resp); err != nil {
+		return token{}, err
 	}
 
-	value := strings.TrimSpace(string(body))
+	value := strings.TrimSpace(string(resp.Body))
 	expiresAt, err := tokenExpiry(value)
 	if err != nil {
 		return token{}, err

@@ -8025,6 +8025,13 @@ type ClientInterface interface {
 	// Corresponds with GET /periodichealth-service/menstrualcycle/summary/{calendarDate} (the `GetMenstrualCycleSummary` operationId).
 	GetMenstrualCycleSummary(ctx context.Context, calendarDate openapi_types.Date, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ObtainAccessToken Exchange a personal API key for an access token
+	//
+	// Returns a new access token (a JWT) as plain text. The token is valid for 24 hours, or until the API key expires if that is sooner. There is no refresh token: call this endpoint again for a new one.
+	//
+	// Corresponds with POST /personalapitoken-service/personal-api/personal-api-key/token (the `ObtainAccessToken` operationId).
+	ObtainAccessToken(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetDailySleep performs a GET /sleep-service/sleep/dailySleep (the `GetDailySleep` operationId) request.
 	//
 	// Retrieves daily sleep data for a calendar date.
@@ -8306,6 +8313,23 @@ func (c *Client) GetMenstrualCycleDayView(ctx context.Context, calendarDate open
 // Corresponds with GET /periodichealth-service/menstrualcycle/summary/{calendarDate} (the `GetMenstrualCycleSummary` operationId).
 func (c *Client) GetMenstrualCycleSummary(ctx context.Context, calendarDate openapi_types.Date, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetMenstrualCycleSummaryRequest(c.Server, calendarDate)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ObtainAccessToken Exchange a personal API key for an access token
+//
+// Returns a new access token (a JWT) as plain text. The token is valid for 24 hours, or until the API key expires if that is sooner. There is no refresh token: call this endpoint again for a new one.
+//
+// Corresponds with POST /personalapitoken-service/personal-api/personal-api-key/token (the `ObtainAccessToken` operationId).
+func (c *Client) ObtainAccessToken(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewObtainAccessTokenRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -9608,6 +9632,33 @@ func NewGetMenstrualCycleSummaryRequest(server string, calendarDate openapi_type
 	return req, nil
 }
 
+// NewObtainAccessTokenRequest constructs an http.Request for the ObtainAccessToken method
+func NewObtainAccessTokenRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/personalapitoken-service/personal-api/personal-api-key/token"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetDailySleepRequest constructs an http.Request for the GetDailySleep method
 func NewGetDailySleepRequest(server string, params *GetDailySleepParams) (*http.Request, error) {
 	var err error
@@ -10466,6 +10517,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /periodichealth-service/menstrualcycle/summary/{calendarDate} (the `GetMenstrualCycleSummary` operationId).
 	GetMenstrualCycleSummaryWithResponse(ctx context.Context, calendarDate openapi_types.Date, reqEditors ...RequestEditorFn) (*GetMenstrualCycleSummaryResponse, error)
 
+	// ObtainAccessTokenWithResponse Exchange a personal API key for an access token
+	//
+	// Returns a new access token (a JWT) as plain text. The token is valid for 24 hours, or until the API key expires if that is sooner. There is no refresh token: call this endpoint again for a new one.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /personalapitoken-service/personal-api/personal-api-key/token (the `ObtainAccessToken` operationId).
+	ObtainAccessTokenWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ObtainAccessTokenResponse, error)
+
 	// GetDailySleepWithResponse performs a GET /sleep-service/sleep/dailySleep (the `GetDailySleep` operationId) request.
 	//
 	// Retrieves daily sleep data for a calendar date.
@@ -11126,6 +11186,40 @@ func (r GetMenstrualCycleSummaryResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetMenstrualCycleSummaryResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ObtainAccessTokenResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// GetBody returns the raw response body bytes
+func (r ObtainAccessTokenResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ObtainAccessTokenResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ObtainAccessTokenResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ObtainAccessTokenResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -11898,6 +11992,21 @@ func (c *ClientWithResponses) GetMenstrualCycleSummaryWithResponse(ctx context.C
 	return ParseGetMenstrualCycleSummaryResponse(rsp)
 }
 
+// ObtainAccessTokenWithResponse Exchange a personal API key for an access token
+//
+// Returns a new access token (a JWT) as plain text. The token is valid for 24 hours, or until the API key expires if that is sooner. There is no refresh token: call this endpoint again for a new one.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /personalapitoken-service/personal-api/personal-api-key/token (the `ObtainAccessToken` operationId).
+func (c *ClientWithResponses) ObtainAccessTokenWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ObtainAccessTokenResponse, error) {
+	rsp, err := c.ObtainAccessToken(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseObtainAccessTokenResponse(rsp)
+}
+
 // GetDailySleepWithResponse performs a GET /sleep-service/sleep/dailySleep (the `GetDailySleep` operationId) request.
 //
 // Retrieves daily sleep data for a calendar date.
@@ -12516,6 +12625,22 @@ func ParseGetMenstrualCycleSummaryResponse(rsp *http.Response) (*GetMenstrualCyc
 	case rsp.StatusCode == 500:
 		break // No content-type
 
+	}
+
+	return response, nil
+}
+
+// ParseObtainAccessTokenResponse parses an HTTP response from a ObtainAccessTokenWithResponse call
+func ParseObtainAccessTokenResponse(rsp *http.Response) (*ObtainAccessTokenResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ObtainAccessTokenResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
 	}
 
 	return response, nil

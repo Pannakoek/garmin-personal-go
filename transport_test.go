@@ -14,6 +14,8 @@ import (
 	"time"
 )
 
+const tokenPath = "/personalapitoken-service/personal-api/personal-api-key/token"
+
 // fakeJWT builds a token shaped like Garmin's: header.payload.signature.
 func fakeJWT(id int32, exp time.Time) string {
 	enc := base64.RawURLEncoding.EncodeToString
@@ -22,7 +24,7 @@ func fakeJWT(id int32, exp time.Time) string {
 }
 
 // fakeGarmin is a test server that hands out numbered tokens and answers
-// every other path with "[]", as long as the request carries a valid token.
+// every other path with "{}", as long as the request carries a valid token.
 type fakeGarmin struct {
 	*httptest.Server
 	tokenCalls    atomic.Int32
@@ -33,14 +35,16 @@ type fakeGarmin struct {
 func newFakeGarmin(t *testing.T, tokenLifetime time.Duration) *fakeGarmin {
 	t.Helper()
 	f := &fakeGarmin{tokenLifetime: tokenLifetime}
+	f.validFrom.Store(1)
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == tokenPath {
-			if r.Header.Get("Authorization") != "ApiKey test-key" {
+			if r.Method != http.MethodPost || r.Header.Get("Authorization") != "ApiKey test-key" {
 				http.Error(w, "invalid API key", http.StatusUnauthorized)
 				return
 			}
 			n := f.tokenCalls.Add(1)
 			time.Sleep(20 * time.Millisecond) // a slow token endpoint makes races more likely
+			w.Header().Set("Content-Type", "text/plain")
 			fmt.Fprint(w, fakeJWT(n, time.Now().Add(f.tokenLifetime)))
 			return
 		}
@@ -49,7 +53,7 @@ func newFakeGarmin(t *testing.T, tokenLifetime time.Duration) *fakeGarmin {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `[]`)
+		fmt.Fprint(w, `{}`)
 	}))
 	t.Cleanup(f.Close)
 	return f
@@ -79,7 +83,6 @@ func hasValidTokenNumber(auth string, from, to int32) bool {
 
 func TestManyGoroutinesShareOneToken(t *testing.T) {
 	f := newFakeGarmin(t, 24*time.Hour)
-	f.validFrom.Store(1)
 	client, err := New("test-key", WithBaseURL(f.URL))
 	if err != nil {
 		t.Fatal(err)
@@ -90,8 +93,7 @@ func TestManyGoroutinesShareOneToken(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			var out []any
-			if err := client.Get(context.Background(), "/anything", nil, &out); err != nil {
+			if _, err := client.ProfileSettings(context.Background()); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -105,12 +107,10 @@ func TestManyGoroutinesShareOneToken(t *testing.T) {
 
 func TestTokenIsRenewedWhenNearlyExpired(t *testing.T) {
 	f := newFakeGarmin(t, time.Minute) // every token is already inside the 5-minute margin
-	f.validFrom.Store(1)
 	client, _ := New("test-key", WithBaseURL(f.URL))
 
 	for i := 0; i < 3; i++ {
-		var out []any
-		if err := client.Get(context.Background(), "/anything", nil, &out); err != nil {
+		if _, err := client.ProfileSettings(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -121,17 +121,15 @@ func TestTokenIsRenewedWhenNearlyExpired(t *testing.T) {
 
 func TestRevokedTokenIsReplacedAfter401(t *testing.T) {
 	f := newFakeGarmin(t, 24*time.Hour)
-	f.validFrom.Store(1)
 	client, _ := New("test-key", WithBaseURL(f.URL))
 	ctx := context.Background()
 
-	var out []any
-	if err := client.Get(ctx, "/anything", nil, &out); err != nil {
+	if _, err := client.ProfileSettings(ctx); err != nil {
 		t.Fatal(err)
 	}
 	f.validFrom.Store(2) // Garmin revokes token 1
 
-	if err := client.Get(ctx, "/anything", nil, &out); err != nil {
+	if _, err := client.ProfileSettings(ctx); err != nil {
 		t.Fatalf("request after revocation failed: %v", err)
 	}
 	if n := f.tokenCalls.Load(); n != 2 {
@@ -143,17 +141,15 @@ func TestWrongKeyGivesAPIError(t *testing.T) {
 	f := newFakeGarmin(t, 24*time.Hour)
 	client, _ := New("wrong-key", WithBaseURL(f.URL))
 
-	var out []any
-	err := client.Get(context.Background(), "/anything", nil, &out)
+	_, err := client.ProfileSettings(context.Background())
 	var apiErr *APIError
-	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized || apiErr.Path != tokenPath {
-		t.Fatalf("expected an *APIError for the token endpoint, got %v", err)
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized || apiErr.Operation != "obtainAccessToken" {
+		t.Fatalf("expected an *APIError from obtainAccessToken, got %v", err)
 	}
 }
 
 func TestOriginalRequestIsNotChanged(t *testing.T) {
 	f := newFakeGarmin(t, 24*time.Hour)
-	f.validFrom.Store(1)
 	httpClient := NewHTTPClient("test-key")
 
 	req, _ := http.NewRequest(http.MethodGet, f.URL+"/anything", nil)

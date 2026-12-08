@@ -5,9 +5,10 @@
 //	garmin                       recent activities (last 30 days)
 //	garmin -days 7 -limit 3      fewer, more recent activities
 //	garmin -profile              profile settings as JSON
+//	garmin -sleep 2026-12-07     sleep data for one night as JSON
+//	garmin -hr 123456789         average heart rate and every reading of an activity
 //	garmin -workouts 123456789   workouts attached to an activity
 //	garmin -download 123456789   save the original activity file as a ZIP
-//	garmin -get /some/path       any endpoint, printed as JSON
 package main
 
 import (
@@ -19,7 +20,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/Pannakoek/garmin-personal-go"
+	garmin "github.com/Pannakoek/garmin-personal-go"
 )
 
 func main() {
@@ -34,9 +35,10 @@ func run() error {
 	limit := flag.Int("limit", 10, "maximum number of activities to show")
 	endFlag := flag.String("end", "", "last date to include, as YYYY-MM-DD (default: today)")
 	profile := flag.Bool("profile", false, "print your profile settings as JSON")
+	sleepDay := flag.String("sleep", "", "print the sleep data for this date (YYYY-MM-DD) as JSON")
+	heartRateOf := flag.Int64("hr", 0, "print the average heart rate and every reading of the activity with this ID")
 	workoutsOf := flag.Int64("workouts", 0, "print the workouts attached to the activity with this ID")
 	downloadID := flag.Int64("download", 0, "save the original file of the activity with this ID")
-	rawPath := flag.String("get", "", "GET any endpoint path and print the JSON")
 	flag.Parse()
 
 	apiKey := os.Getenv("GARMIN_PERSONAL_API_KEY")
@@ -61,12 +63,19 @@ func run() error {
 		}
 		return printJSON(settings)
 
-	case *rawPath != "":
-		var data any
-		if err := client.Get(ctx, *rawPath, nil, &data); err != nil {
+	case *sleepDay != "":
+		day, err := time.Parse("2006-01-02", *sleepDay)
+		if err != nil {
+			return fmt.Errorf("-sleep must look like 2026-12-01: %w", err)
+		}
+		sleep, err := client.DailySleep(ctx, day)
+		if err != nil {
 			return err
 		}
-		return printJSON(data)
+		return printJSON(sleep)
+
+	case *heartRateOf != 0:
+		return printHeartRate(ctx, client, *heartRateOf)
 
 	case *workoutsOf != 0:
 		return printWorkouts(ctx, client, *workoutsOf)
@@ -77,6 +86,18 @@ func run() error {
 	default:
 		return printActivities(ctx, client, *days, *limit, *endFlag)
 	}
+}
+
+// value returns what p points to, or the zero value of its type when p is nil.
+// The generated types use pointers for every optional field, so this saves a
+// nil check per field. [T any] makes it a generic function: it works for
+// *string, *float64, *int64 and any other pointer type.
+func value[T any](p *T) T {
+	if p == nil {
+		var zero T
+		return zero
+	}
+	return *p
 }
 
 func printActivities(ctx context.Context, client *garmin.Client, days, limit int, endFlag string) error {
@@ -99,8 +120,44 @@ func printActivities(ctx context.Context, client *garmin.Client, days, limit int
 		return nil
 	}
 	for _, a := range activities {
+		sport := ""
+		if a.ActivityType != nil {
+			sport = value(a.ActivityType.TypeKey)
+		}
 		fmt.Printf("%d %-19s  %-18s %8.2f km %7.1f min  %s\n",
-			a.ID, a.StartTimeLocal, a.Type.TypeKey, a.DistanceMeters/1000, a.DurationSeconds/60, a.Name)
+			value(a.ActivityId), value(a.StartTimeLocal), sport,
+			value(a.Distance)/1000, value(a.Duration)/60, value(a.ActivityName))
+	}
+	return nil
+}
+
+func printHeartRate(ctx context.Context, client *garmin.Client, activityID int64) error {
+	// The average comes from Garmin's activity summary (a JSON endpoint).
+	summary, err := client.Activity(ctx, activityID)
+	if err != nil {
+		return err
+	}
+	if summary != nil && summary.SummaryDTO != nil && summary.SummaryDTO.AverageHR != nil {
+		fmt.Printf("Average heart rate: %.0f bpm (max %.0f bpm)\n",
+			*summary.SummaryDTO.AverageHR, value(summary.SummaryDTO.MaxHR))
+	}
+
+	// Every reading comes from the activity's FIT file.
+	samples, err := client.HeartRateSamples(ctx, activityID)
+	if err != nil {
+		return err
+	}
+	if len(samples) == 0 {
+		fmt.Println("This activity has no heart rate readings.")
+		return nil
+	}
+	fmt.Printf("%d readings:\n", len(samples))
+	start := samples[0].Time
+	for _, s := range samples {
+		elapsed := s.Time.Sub(start)
+		fmt.Printf("%02d:%02d:%02d  %s  %3d bpm\n",
+			int(elapsed.Hours()), int(elapsed.Minutes())%60, int(elapsed.Seconds())%60,
+			s.Time.Local().Format("15:04:05"), s.BPM)
 	}
 	return nil
 }
@@ -111,17 +168,18 @@ func printWorkouts(ctx context.Context, client *garmin.Client, activityID int64)
 		return err
 	}
 	for _, w := range workouts {
-		fmt.Printf("%s (%s, %d steps)\n", w.WorkoutName, w.Sport, len(w.Steps))
-		for _, s := range w.Steps {
-			name := s.ExerciseCategory
+		steps := value(w.Steps)
+		fmt.Printf("%s (%s, %d steps)\n", value(w.WorkoutName), value(w.Sport), len(steps))
+		for _, s := range steps {
+			name := value(s.ExerciseCategory)
 			if s.ExerciseName != nil {
 				name = *s.ExerciseName
 			}
 			weight := ""
 			if s.ExerciseWeightValue != nil {
-				weight = fmt.Sprintf("%.1f %s", *s.ExerciseWeightValue, s.WeightDisplayUnit)
+				weight = fmt.Sprintf("%.1f %s", *s.ExerciseWeightValue, value(s.WeightDisplayUnit))
 			}
-			fmt.Printf("  %2d. %-8s %-28s %s\n", s.StepIndex+1, s.Intensity, name, weight)
+			fmt.Printf("  %2d. %-8s %-28s %s\n", value(s.StepIndex)+1, value(s.Intensity), name, weight)
 		}
 	}
 	return nil

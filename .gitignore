@@ -7,3 +7,6 @@ activity-*.zip
 
 # Never commit API keys
 .env
+
+# GoLand settings: personal to your computer, and may hold your API key
+.idea/

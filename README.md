@@ -26,17 +26,47 @@ The client swaps your API key for access tokens by itself. It fetches one on the
 first request, shares it between all requests (also across goroutines), renews
 it shortly before it expires, and replaces it once if Garmin answers `401`.
 
-| Method | Endpoint |
-| --- | --- |
-| `ProfileSettings` | `GET /userprofile-service/userprofile/settings` |
-| `Activities` | `GET /activitylist-service/activities/search/activities` |
-| `ActivityWorkouts` | `GET /activity-service/activity/{id}/workouts` |
-| `DownloadActivity` | `GET /download-service/files/activity/{id}` |
-| `DailySummaries` | `GET /usersummary-service/v2/dailysummaries` |
-| `DailySleep` | `GET /sleep-service/sleep/dailySleep` |
-| `Get` | any other path, decoded into a value you pass |
+### Every endpoint is a method
 
-Errors from Garmin come back as `*garmin.APIError`, with the status code and body:
+All 29 operations in `endpoints/openapi.yaml` are generated methods on the
+client, named after their `operationId`:
+
+```go
+resp, err := client.GetHrvWithResponse(ctx, openapi_types.Date{Time: day})
+if err != nil {
+	log.Fatal(err)
+}
+if resp.JSON200 != nil {
+	fmt.Printf("%+v\n", *resp.JSON200)
+}
+```
+
+`go doc ./endpoints ClientWithResponses` lists them all. Dates are
+`openapi_types.Date` from `github.com/oapi-codegen/runtime/types`, and optional
+fields in the returned types are pointers that are `nil` when Garmin leaves them out.
+
+### Shortcuts
+
+For the most used endpoints there are shortcuts that return the data directly,
+or an error:
+
+| Shortcut | Generated method it calls |
+| --- | --- |
+| `ProfileSettings` | `GetUserSettingsWithResponse` |
+| `Activity` | `GetActivityWithResponse` |
+| `Activities` | `SearchActivitiesWithResponse` |
+| `ActivityWorkouts` | `GetActivityWorkoutsWithResponse` |
+| `DownloadActivity` | `DownloadActivityFileWithResponse` |
+| `DailySummaries` | `GetDailySummariesWithResponse` |
+| `DailySleep` | `GetDailySleepWithResponse` |
+| `HeartRateSamples` | `DownloadActivityFileWithResponse`, then reads the FIT file inside |
+
+`HeartRateSamples` returns every heart rate reading of an activity (about one per
+second). Garmin's JSON endpoints only have averages, so it reads the activity's
+original FIT file with [github.com/muktihari/fit](https://github.com/muktihari/fit).
+
+Errors from Garmin come back as `*garmin.APIError`, with the operation, the
+status code and the body:
 
 ```go
 var apiErr *garmin.APIError
@@ -45,32 +75,23 @@ if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
 }
 ```
 
-## Every endpoint: generate them from Garmin's OpenAPI spec
+## How the code is organised
 
-The `endpoints` package gets a generated method for every endpoint in Garmin's
-spec. It is empty until you generate it. You need Go 1.25 or newer for this step.
+Only the `endpoints` package knows Garmin's URLs. It is generated from
+`endpoints/openapi.yaml` and is never edited by hand. Everything else, the token
+handling included, calls generated methods and never builds a URL itself.
 
-1. Save Garmin's spec as `endpoints/openapi.yaml`.
-2. From the repository root:
+`endpoints/openapi.yaml` is Garmin's spec from their Swagger docs page, plus an
+`operationId` for every operation and the token endpoint, which the Swagger spec
+leaves out. The changes are listed at the top of the file.
 
-       go get -tool github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@latest
-       go generate ./...
-       go mod tidy
-       go build ./...
+After changing `endpoints/openapi.yaml`, regenerate from the repository root:
 
-3. Commit `endpoints/endpoints.gen.go`. `go get` never runs `go generate`, so
-   users only get the generated code if it is in the repository.
+    go generate ./...
+    go mod tidy
 
-Then:
-
-```go
-api, err := endpoints.NewClientWithResponses(garmin.DefaultBaseURL,
-	endpoints.WithHTTPClient(garmin.NewHTTPClient(apiKey)))
-```
-
-`garmin.NewHTTPClient` handles the tokens, exactly as for `garmin.New`. Method
-names come from the spec's `operationId` values; `go doc ./endpoints` lists them.
-After Garmin changes the spec, replace the file and run `go generate ./...` again.
+Commit `endpoints/endpoints.gen.go`: `go get` never runs `go generate`, so users
+only get the generated code if it is in the repository.
 
 ## Command-line tool
 
@@ -80,9 +101,10 @@ After Garmin changes the spec, replace the file and run `go generate ./...` agai
     garmin                       # activities from the last 30 days
     garmin -days 7 -limit 3
     garmin -profile              # profile settings as JSON
+    garmin -sleep 2026-12-07     # sleep data for one night, as JSON
+    garmin -hr 123456789         # average heart rate and every reading
     garmin -workouts 123456789   # workouts attached to an activity
     garmin -download 123456789   # saves activity-123456789.zip
-    garmin -get /some/path       # any endpoint, as JSON
 
 ## Development
 
