@@ -1,0 +1,11 @@
+# Settings for oapi-codegen. See README.md, "Every endpoint".
+package: endpoints
+output: endpoints.gen.go
+generate:
+  models: true   # a struct for every schema in the spec
+  client: true   # a method for every operation in the spec
+
+# Optional: generate only part of the spec, for example while you try it out.
+# output-options:
+#   include-tags: ["activities"]
+#   exclude-operation-ids: ["someBrokenOperation"]

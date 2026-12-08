@@ -1,0 +1,9 @@
+# Built command-line tool
+/garmin
+/garmin.exe
+
+# Activity files saved with -download
+activity-*.zip
+
+# Never commit API keys
+.env
