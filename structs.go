@@ -1,4 +1,4 @@
-package garmin
+package main
 
 type ActivityType struct {
 	Name  string            `json:"name"`

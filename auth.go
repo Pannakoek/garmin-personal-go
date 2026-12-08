@@ -1,4 +1,4 @@
-package garmin
+package main
 
 import (
 	"encoding/base64"
